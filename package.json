@@ -15,21 +15,21 @@
     "test": "node --test --test-force-exit \"tests/**/*.test.ts\""
   },
   "dependencies": {
-    "@fontsource-variable/bricolage-grotesque": "^6.0.2",
-    "@fontsource/dm-mono": "^6.0.0",
     "@hono/node-server": "^2.2.0",
-    "hono": "^5.0.6",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "tesseract.js": "^7.0.0"
+    "hono": "^5.0.6"
   },
   "devDependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^6.0.2",
+    "@fontsource/dm-mono": "^6.0.0",
     "@tesseract.js-data/spa": "^1.0.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "concurrently": "^10.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tesseract.js": "^7.0.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }

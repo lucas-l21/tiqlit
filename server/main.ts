@@ -38,3 +38,11 @@ app.get('*', serveStatic({ path: './dist/index.html' }));
 
 const port = Number(process.argv[2] ?? process.env.PORT ?? 3000);
 serve({ fetch: app.fetch, port }, () => console.log(`tiqlit en http://localhost:${port}`));
+
+// Al actualizar el contenedor, se cierra la base de datos en orden y sin esperas.
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => {
+    store.close();
+    process.exit(0);
+  });
+}

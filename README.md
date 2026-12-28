@@ -28,6 +28,15 @@ npm run build
 npm start        # http://localhost:3000
 ```
 
+O con Docker, guardando los datos en un volumen:
+
+```bash
+docker build -t tiqlit .
+docker run -p 3000:3000 -v tiqlit:/data tiqlit
+```
+
+En internet necesita HTTPS, un disco persistente en `DATA_DIR` y una sola instancia, porque los avisos en directo viven en memoria.
+
 | Variable | Por defecto | Para qué |
 | --- | --- | --- |
 | `PORT` | `3000` | Puerto del servidor |
