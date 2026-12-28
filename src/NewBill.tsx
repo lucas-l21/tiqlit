@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { centsToInput, formatCents, parseCents } from '../shared/money.ts';
-import { api, identity } from './api.ts';
+import type { BillSummary } from '../shared/account.ts';
+import { account, api, identity } from './api.ts';
+import { Install } from './Install.tsx';
 import { readReceipt, sampleReceipt } from './ocr.ts';
+import { useFriends, useSession } from './session.tsx';
 
 type Line = { key: number; name: string; qty: string; price: string };
 type Draft = { lines: Line[]; ticketTotal: number | null; photo: string | null; notice: string | null };
@@ -70,6 +73,30 @@ export function NewBill() {
         </button>
       </div>
       <p className="fine">La foto se lee en tu dispositivo y no se sube a ningún sitio.</p>
+      <Install />
+      <MyBills />
+    </section>
+  );
+}
+
+const day = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' });
+
+function MyBills() {
+  const { me } = useSession();
+  const [bills, setBills] = useState<BillSummary[]>([]);
+  useEffect(() => { if (me) account.bills().then(setBills, () => {}); }, [me?.id]);
+  if (!me || !bills.length) return null;
+  return (
+    <section className="my-bills" aria-labelledby="my-bills">
+      <h2 id="my-bills">Tus cuentas</h2>
+      <ul className="rows">
+        {bills.map((b) => (
+          <li key={b.id}><a href={`/t/${b.id}`}>
+            <span>{b.title}<small>{day.format(b.createdAt)} · {b.people.join(', ')}</small></span>
+            <strong>{formatCents(b.cents)}</strong>
+          </a></li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -95,7 +122,11 @@ function PhotoButton(props: { label: string; capture?: boolean; className: strin
 function Review({ draft, onBack }: { draft: Draft; onBack: () => void }) {
   const [lines, setLines] = useState(draft.lines);
   const [title, setTitle] = useState('');
-  const [name, setName] = useState('');
+  const { me } = useSession();
+  const [friends] = useFriends();
+  const [typedName, setName] = useState<string | null>(null);
+  const name = typedName ?? me?.name ?? '';
+  const [friendIds, setFriendIds] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -123,7 +154,7 @@ function Review({ draft, onBack }: { draft: Draft; onBack: () => void }) {
     setSaving(true);
     setError(null);
     try {
-      const { id, personId } = await api.create({ title: title.trim() || 'La cuenta', personName: name, items });
+      const { id, personId } = await api.create({ title: title.trim() || 'La cuenta', personName: name, items, friendIds });
       identity.set(id, personId);
       location.assign(`/t/${id}`);
     } catch (err) {
@@ -175,6 +206,19 @@ function Review({ draft, onBack }: { draft: Draft; onBack: () => void }) {
         <label>Tu nombre<input required value={name} maxLength={30} autoComplete="given-name" onChange={(e) => setName(e.target.value)} /></label>
         <label>Sitio (opcional)<input value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} /></label>
       </div>
+      {!!friends?.friends.length && (
+        <fieldset className="pick">
+          <legend>¿Quién más estaba?</legend>
+          <div className="people">
+            {friends.friends.map((f) => {
+              const on = friendIds.includes(f.id);
+              return <button type="button" key={f.id} className="person" aria-pressed={on}
+                onClick={() => setFriendIds((ids) => (on ? ids.filter((i) => i !== f.id) : [...ids, f.id]))}>{f.name}</button>;
+            })}
+          </div>
+          <p className="fine">A los demás les puedes pasar el enlace: no necesitan cuenta.</p>
+        </fieldset>
+      )}
       {error && <p className="error" role="alert">{error}</p>}
       <button className="button primary" disabled={saving}>{saving ? 'Creando…' : 'Crear la cuenta'}</button>
     </form>

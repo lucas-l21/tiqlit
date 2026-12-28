@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "tiqlit: divide la cuenta",
+  "short_name": "tiqlit",
+  "description": "Haz una foto a la cuenta y que cada uno pague lo que ha pedido.",
+  "lang": "es",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#21443c",
+  "theme_color": "#21443c",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

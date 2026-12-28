@@ -5,17 +5,10 @@ import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { streamSSE } from 'hono/streaming';
 import type { Bill, NewItem } from '../shared/types.ts';
-import { LIMITS, Store } from './store.ts';
-
-const fail = (status: 400 | 404, message: string): never => {
-  throw new HTTPException(status, { message });
-};
-
-function text(value: unknown, max: number, label: string): string {
-  const clean = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
-  if (!clean) fail(400, `Falta ${label}.`);
-  return clean.slice(0, max);
-}
+import { accountRoutes, currentUser } from './account-routes.ts';
+import { Accounts } from './accounts.ts';
+import { body, fail, text } from './http.ts';
+import { LIMITS, type NewPerson, type Store } from './store.ts';
 
 function integer(value: unknown, min: number, max: number, label: string): number {
   if (!Number.isInteger(value) || (value as number) < min || (value as number) > max) fail(400, `${label} no es válido.`);
@@ -32,7 +25,16 @@ function parseItems(value: unknown): NewItem[] {
   }));
 }
 
-export function createApp(store: Store) {
+/** Dos personas no pueden llamarse igual: «Ana», «Ana 2»… */
+function freeName(name: string, taken: string[]) {
+  const used = new Set(taken.map((n) => n.toLowerCase()));
+  let candidate = name;
+  for (let i = 2; used.has(candidate.toLowerCase()); i++) candidate = `${name} ${i}`;
+  return candidate;
+}
+
+export function createApp(store: Store, clientIp: (c: Context) => string = () => 'local') {
+  const accounts = new Accounts(store.db);
   const app = new Hono();
   const listeners = new Map<string, Set<(bill: Bill) => void>>();
 
@@ -61,10 +63,9 @@ export function createApp(store: Store) {
 
   const find = (c: Context): Bill =>
     store.getBill(c.req.param('id') ?? '') ?? fail(404, 'Esta cuenta no existe o ya ha caducado.');
-  const body = async (c: Context): Promise<Record<string, unknown>> => {
-    const data = await c.req.json().catch(() => null);
-    return data && typeof data === 'object' ? (data as Record<string, unknown>) : fail(400, 'Petición no válida.');
-  };
+  /** Solo se puede meter en una cuenta a alguien que ya es tu amigo. */
+  const friendOf = (meId: number, id: unknown) =>
+    accounts.friends(meId).friends.find((f) => f.id === id) ?? fail(403, 'Solo puedes añadir así a tus amigos.');
   const personIn = (bill: Bill, id: unknown) =>
     bill.people.find((p) => p.id === id)?.id ?? fail(400, 'Esa persona no está en la cuenta.');
   const itemIn = (bill: Bill, id: string | undefined) =>
@@ -75,10 +76,22 @@ export function createApp(store: Store) {
     return bill;
   };
 
+  app.route('/api', accountRoutes(accounts, clientIp));
+
   app.post('/api/bills', async (c) => {
     const data = await body(c);
     const items = parseItems(data.items);
-    return c.json(store.createBill(text(data.title, 60, 'el nombre del sitio'), items, text(data.personName, 30, 'tu nombre')), 201);
+    const title = text(data.title, 60, 'el nombre del sitio');
+    const me = currentUser(c, accounts);
+    const people: NewPerson[] = [{ name: text(data.personName, 30, 'tu nombre'), userId: me?.id ?? null }];
+    const friendIds = Array.isArray(data.friendIds) ? [...new Set(data.friendIds)] : [];
+    if (friendIds.length >= LIMITS.people) fail(400, `Como mucho ${LIMITS.people} personas por cuenta.`);
+    if (friendIds.length && !me) fail(401, 'Entra en tu cuenta para añadir amigos.');
+    for (const id of friendIds) {
+      const friend = friendOf(me!.id, id);
+      people.push({ name: freeName(friend.name, people.map((p) => p.name)), userId: friend.id });
+    }
+    return c.json(store.createBill(title, items, people), 201);
   });
 
   app.get('/api/bills/:id', (c) => c.json(find(c)));
@@ -86,13 +99,34 @@ export function createApp(store: Store) {
   app.post('/api/bills/:id/people', async (c) => {
     const data = await body(c);
     const bill = find(c);
-    const name = text(data.name, 30, 'el nombre');
     if (bill.people.length >= LIMITS.people) fail(400, `Como mucho ${LIMITS.people} personas por cuenta.`);
+    if (data.userId !== undefined) {
+      const me = currentUser(c, accounts) ?? fail(401, 'Entra en tu cuenta para hacer esto.');
+      const user = data.userId === me.id ? me : friendOf(me.id, data.userId);
+      const already = bill.people.find((p) => p.userId === user.id);
+      if (already) return c.json({ personId: already.id, bill });
+      const name = freeName(user.name, bill.people.map((p) => p.name));
+      const personId = store.addPerson(bill.id, { name, userId: user.id });
+      return c.json({ personId, bill: publish(bill.id) }, 201);
+    }
+    const name = text(data.name, 30, 'el nombre');
     if (bill.people.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
       fail(400, `Ya hay alguien que se llama ${name}. Añade una inicial.`);
     }
-    const personId = store.addPerson(bill.id, name);
+    const personId = store.addPerson(bill.id, { name, userId: null });
     return c.json({ personId, bill: publish(bill.id) }, 201);
+  });
+
+  /** Quien entró como invitado puede guardar la cuenta en su usuario. */
+  app.put('/api/bills/:id/people/:personId/link', (c) => {
+    const me = currentUser(c, accounts) ?? fail(401, 'Entra en tu cuenta para hacer esto.');
+    const bill = find(c);
+    const person = bill.people.find((p) => p.id === Number(c.req.param('personId'))) ?? fail(404, 'Esa persona no está en la cuenta.');
+    if (person.userId === me.id) return c.json(bill);
+    if (person.userId !== null) fail(409, 'Esa persona ya tiene su propio usuario.');
+    if (bill.people.some((p) => p.userId === me.id)) fail(409, 'Ya estás en esta cuenta con otro nombre.');
+    store.linkPerson(bill.id, person.id, me.id);
+    return c.json(publish(bill.id));
   });
 
   app.put('/api/bills/:id/payer', async (c) => {

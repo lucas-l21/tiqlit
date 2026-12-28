@@ -1,4 +1,9 @@
-export type Person = { id: number; name: string };
+export type Person = {
+  id: number;
+  name: string;
+  /** Cuenta de usuario vinculada; null si entró solo con el enlace. */
+  userId: number | null;
+};
 
 export type Item = {
   id: number;

@@ -3,11 +3,15 @@ import { formatCents } from '../shared/money.ts';
 import { splitBill } from '../shared/split.ts';
 import type { Bill, Item, Person } from '../shared/types.ts';
 import { api, identity } from './api.ts';
+import { useFriends, useSession } from './session.tsx';
+import { shareText } from './share.ts';
 
 const INKS = ['#ffe04a', '#ff9fc6', '#8edb72', '#86cdfb', '#ffb566', '#c8b0ff', '#6fe0c8', '#e6c79c'];
 
 export function BillPage({ id }: { id: string }) {
   const [bill, setBill] = useState<Bill | null>(null);
+  const { me: user, ready } = useSession();
+  const [friends] = useFriends();
   const [meId, setMeId] = useState(() => identity.get(id));
   const [error, setError] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
@@ -39,7 +43,7 @@ export function BillPage({ id }: { id: string }) {
 
   const split = useMemo(() => (bill ? splitBill(bill.items, bill.people) : null), [bill]);
 
-  if (!bill || !split) {
+  if (!bill || !split || !ready) {
     return error
       ? <section className="start"><h1>No encuentro esta cuenta</h1><p className="lead">{error}</p><a className="button primary" href="/">Dividir otra cuenta</a></section>
       : <p className="lead" aria-live="polite">Abriendo la cuenta…</p>;
@@ -49,28 +53,23 @@ export function BillPage({ id }: { id: string }) {
     try { receive(await action); setError(null); } catch (e) { setError((e as Error).message); }
   };
   const choose = (personId: number) => { identity.set(id, personId); setMeId(personId); };
-  const add = async (name: string) => {
+  const enter = async (request: Promise<{ personId: number; bill: Bill }>, become = true) => {
     try {
-      const res = await api.addPerson(id, name);
+      const res = await request;
       receive(res.bill);
-      choose(res.personId);
+      if (become) choose(res.personId);
       setError(null);
       return true;
     } catch (e) { setError((e as Error).message); return false; }
   };
-  const share = async (text: string, url?: string) => {
-    if (navigator.share) {
-      try { await navigator.share({ text, url }); return; } catch (e) { if ((e as Error).name === 'AbortError') return; }
-    }
-    try {
-      await navigator.clipboard.writeText(url ? `${text} ${url}` : text);
-      setToast('Copiado');
-    } catch { window.prompt('Copia este texto:', url ? `${text} ${url}` : text); }
-  };
+  const add = (name: string) => enter(api.addPerson(id, name));
+  const share = async (text: string, url?: string) => { if (await shareText(text, url)) setToast('Copiado'); };
   const shareLink = () => share(`Marca lo que has pedido en «${bill.title}»:`, location.href);
 
   const ink = new Map(bill.people.map((p, i) => [p.id, INKS[i % INKS.length]!]));
-  const me = bill.people.find((p) => p.id === meId);
+  const linked = user ? bill.people.find((p) => p.userId === user.id) : undefined;
+  const me = bill.people.find((p) => p.id === meId) ?? linked;
+  const canAdd = friends?.friends.filter((f) => !bill.people.some((p) => p.userId === f.id)) ?? [];
   const alert = error && <p className="error" role="alert">{error}</p>;
 
   if (!me) {
@@ -83,6 +82,7 @@ export function BillPage({ id }: { id: string }) {
             <button key={p.id} className="person" style={{ '--ink': ink.get(p.id) } as React.CSSProperties} onClick={() => choose(p.id)}>{p.name}</button>
           ))}
         </div>
+        {user && <button className="button primary" onClick={() => enter(api.addUser(id, user.id))}>Entrar como {user.name}</button>}
         <AddPerson label="No estoy en la lista" button="Entrar" onAdd={add} />
         {alert}
       </section>
@@ -114,6 +114,17 @@ export function BillPage({ id }: { id: string }) {
               style={{ '--ink': ink.get(p.id) } as React.CSSProperties} onClick={() => choose(p.id)}>{p.name}</button>
           ))}
         </div>
+        {canAdd.length > 0 && (
+          <details className="add-person">
+            <summary>Añadir amigos</summary>
+            <div className="people">
+              {canAdd.map((f) => <button key={f.id} className="person plain" onClick={() => enter(api.addUser(id, f.id), false)}>+ {f.name}</button>)}
+            </div>
+          </details>
+        )}
+        {user && !linked && me.userId === null && (
+          <button className="link" onClick={() => run(api.link(id, me.id))}>Soy {me.name}: guardar en mis cuentas</button>
+        )}
         <details className="add-person">
           <summary>Añadir a alguien sin móvil</summary>
           <AddPerson label="Nombre" button="Añadir" onAdd={add} />

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { splitBill } from '../shared/split.ts';
 import type { Item, Person } from '../shared/types.ts';
 
-const people = (n: number): Person[] => Array.from({ length: n }, (_, i) => ({ id: i + 1, name: `P${i + 1}` }));
+const people = (n: number): Person[] => Array.from({ length: n }, (_, i) => ({ id: i + 1, name: `P${i + 1}`, userId: null }));
 const item = (cents: number, claims: [number, number][] = [], extra: Partial<Item> = {}): Item => ({
   id: 1, name: 'Plato', qty: 1, cents, shared: false,
   claims: claims.map(([personId, weight]) => ({ personId, weight })), ...extra,

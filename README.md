@@ -6,7 +6,9 @@ Haz una foto a la cuenta del restaurante, pasa el enlace y que cada uno marque l
 
 - **Lee el ticket en el navegador** con [Tesseract.js](https://github.com/naptha/tesseract.js). La foto no se sube a ningún sitio.
 - **Permite repasar** platos, cantidades e importes, y avisa si la suma no cuadra con el total del ticket.
-- **Se comparte con un enlace**, sin cuentas ni registro. Los cambios de cada persona aparecen en directo.
+- **Se comparte con un enlace**, sin registro obligatorio. Los cambios de cada persona aparecen en directo.
+- **Cuentas de usuario opcionales**, con amigos a los que añadir con un toque y la lista de tus cuentas. Quien entró como invitado puede guardar la suya después.
+- **Se instala como app** en Android e iOS desde el navegador, y lee tickets también sin conexión.
 - **Reparte platos al centro**, unidades sueltas (2 de 4 cañas) y partes desiguales.
 - **Cuadra al céntimo**: lo de todos más lo que falta por marcar suma siempre el total.
 
@@ -30,6 +32,7 @@ npm start        # http://localhost:3000
 | --- | --- | --- |
 | `PORT` | `3000` | Puerto del servidor |
 | `DATA_DIR` | `data` | Carpeta de la base de datos SQLite |
+| `TRUST_PROXY` | sin definir | Ponla a `1` solo si hay un proxy propio delante, para limitar intentos por la IP real |
 
 Pruebas: `npm test` y `npm run typecheck`.
 
@@ -45,9 +48,16 @@ Pruebas: `npm test` y `npm run typecheck`.
 
 **OCR.** Antes de leer, la foto se pasa a gris y se iguala la iluminación para compensar sombras.
 
+**Usuarios.** Sin correo ni teléfono: usuario, contraseña (scrypt) y un código de recuperación que se muestra una vez. En la base de datos solo se guardan resúmenes de contraseñas, códigos y sesiones. Solo se puede añadir a una cuenta a quien ya es tu amigo.
+
+**App instalable.** Es una PWA: necesita HTTPS (o `localhost`). El service worker guarda la interfaz y el OCR, nunca los datos de las cuentas.
+
 ## Límites conocidos
 
 - La lectura falla más con tickets arrugados, muy borrosos o con mucho ruido. Por eso siempre hay un paso de repaso.
 - Los platos no se pueden editar una vez creada la cuenta.
 - Quien tenga el enlace puede ver y cambiar la cuenta. Las cuentas se borran a los 30 días.
+- En iPhone, los enlaces recibidos se abren en Safari y no en la app instalada. Con usuario, la cuenta aparece también en la app.
+- No hay avisos: las solicitudes y cuentas nuevas se ven al abrir la app.
+- Sin la contraseña ni el código de recuperación, un usuario no se puede recuperar.
 - Bizum no se abre desde la web: tiqlit prepara el resumen para enviarlo.

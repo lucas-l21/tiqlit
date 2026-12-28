@@ -4,16 +4,38 @@ import type { Bill, NewItem } from '../shared/types.ts';
 
 export const LIMITS = { people: 40, items: 150, days: 30 };
 
+export type NewPerson = { name: string; userId: number | null };
 type ItemRow = { id: number; name: string; qty: number; cents: number; shared: number };
 
 export class Store {
-  private db: DatabaseSync;
+  readonly db: DatabaseSync;
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
+      CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        password TEXT NOT NULL,
+        recovery TEXT NOT NULL,
+        friend_code TEXT NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS sessions (
+        token TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS friendships (
+        requester INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        addressee INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        accepted INTEGER NOT NULL,
+        PRIMARY KEY (requester, addressee)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS friendships_addressee ON friendships(addressee);
       CREATE TABLE IF NOT EXISTS bills (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -43,6 +65,12 @@ export class Store {
         PRIMARY KEY (item_id, person_id)
       ) STRICT;
     `);
+    // Las bases de datos de la primera versión no tenían usuarios.
+    const columns = this.db.prepare('PRAGMA table_info(people)').all() as { name: string }[];
+    if (!columns.some((c) => c.name === 'user_id')) {
+      this.db.exec('ALTER TABLE people ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL');
+    }
+    this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS people_user ON people(user_id, bill_id) WHERE user_id IS NOT NULL');
   }
 
   private tx<T>(fn: () => T): T {
@@ -61,7 +89,7 @@ export class Store {
     this.db.prepare('UPDATE bills SET rev = rev + 1 WHERE id = ?').run(billId);
   }
 
-  createBill(title: string, items: NewItem[], personName: string) {
+  createBill(title: string, items: NewItem[], people: NewPerson[]) {
     // El enlace es la única llave de la cuenta: 96 bits aleatorios.
     const id = randomBytes(12).toString('base64url');
     return this.tx(() => {
@@ -69,9 +97,9 @@ export class Store {
       this.db.prepare('INSERT INTO bills (id, title, created_at) VALUES (?, ?, ?)').run(id, title, Date.now());
       const insert = this.db.prepare('INSERT INTO items (bill_id, name, qty, cents) VALUES (?, ?, ?, ?)');
       for (const i of items) insert.run(id, i.name, i.qty, i.cents);
-      const personId = this.insertPerson(id, personName);
-      this.db.prepare('UPDATE bills SET payer_id = ? WHERE id = ?').run(personId, id);
-      return { id, personId };
+      const [personId] = people.map((p) => this.insertPerson(id, p));
+      this.db.prepare('UPDATE bills SET payer_id = ? WHERE id = ?').run(personId!, id);
+      return { id, personId: personId! };
     });
   }
 
@@ -79,13 +107,23 @@ export class Store {
     this.db.prepare('DELETE FROM bills WHERE created_at < ?').run(now - LIMITS.days * 86_400_000);
   }
 
-  private insertPerson(billId: string, name: string) {
-    return Number(this.db.prepare('INSERT INTO people (bill_id, name) VALUES (?, ?)').run(billId, name).lastInsertRowid);
+  private insertPerson(billId: string, { name, userId }: NewPerson) {
+    const { lastInsertRowid } = this.db
+      .prepare('INSERT INTO people (bill_id, name, user_id) VALUES (?, ?, ?)')
+      .run(billId, name, userId);
+    return Number(lastInsertRowid);
   }
 
-  addPerson(billId: string, name: string) {
+  linkPerson(billId: string, personId: number, userId: number) {
+    this.tx(() => {
+      this.db.prepare('UPDATE people SET user_id = ? WHERE id = ? AND bill_id = ?').run(userId, personId, billId);
+      this.touch(billId);
+    });
+  }
+
+  addPerson(billId: string, person: NewPerson) {
     return this.tx(() => {
-      const id = this.insertPerson(billId, name);
+      const id = this.insertPerson(billId, person);
       this.touch(billId);
       return id;
     });
@@ -123,7 +161,7 @@ export class Store {
       | { title: string; rev: number; payer_id: number | null }
       | undefined;
     if (!bill) return null;
-    const people = this.db.prepare('SELECT id, name FROM people WHERE bill_id = ? ORDER BY id').all(id) as Bill['people'];
+    const people = this.db.prepare('SELECT id, name, user_id AS userId FROM people WHERE bill_id = ? ORDER BY id').all(id) as Bill['people'];
     const items = this.db
       .prepare('SELECT id, name, qty, cents, shared FROM items WHERE bill_id = ? ORDER BY id')
       .all(id) as ItemRow[];

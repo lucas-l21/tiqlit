@@ -57,9 +57,9 @@ async function prepare(photo: Blob): Promise<HTMLCanvasElement> {
 export async function readReceipt(photo: Blob, onProgress: (ratio: number) => void) {
   const [{ createWorker, PSM }, canvas] = await Promise.all([import('tesseract.js'), prepare(photo)]);
   const worker = await createWorker('spa', 1, {
-    workerPath: '/ocr/worker.min.js',
-    corePath: '/ocr',
-    langPath: '/ocr',
+    workerPath: `${__OCR_PATH__}/worker.min.js`,
+    corePath: __OCR_PATH__,
+    langPath: __OCR_PATH__,
     workerBlobURL: false,
     logger: (m) => { if (m.status === 'recognizing text') onProgress(m.progress); },
   });
