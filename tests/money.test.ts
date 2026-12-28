@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { sameName } from '../shared/names.ts';
 import { centsToInput, parseCents } from '../shared/money.ts';
 
 test('lee importes escritos a la española', () => {
@@ -12,4 +13,9 @@ test('lee importes escritos a la española', () => {
 
 test('ida y vuelta sin perder céntimos', () => {
   for (let c = -250; c < 5000; c++) assert.equal(parseCents(centsToInput(c)), c);
+});
+
+test('nombres iguales sin contar tildes ni mayúsculas', () => {
+  assert.ok(sameName('José  Luis', 'jose luis '));
+  assert.ok(!sameName('Lucas', 'Lucas G'));
 });

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatCents } from '../shared/money.ts';
+import { sameName } from '../shared/names.ts';
 import { splitBill } from '../shared/split.ts';
+import type { User } from '../shared/account.ts';
 import type { Bill, Item, Person } from '../shared/types.ts';
 import { api, identity } from './api.ts';
 import { EditBill } from './EditBill.tsx';
+import { SamePerson, type Question } from './SamePerson.tsx';
 import { useFriends, useSession } from './session.tsx';
 import { shareText } from './share.ts';
 
@@ -17,6 +20,7 @@ export function BillPage({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
   const [editing, setEditing] = useState(false);
+  const [question, setQuestion] = useState<Question | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   // Las respuestas y los avisos en directo pueden llegar cruzados: gana la revisión más alta.
@@ -64,8 +68,17 @@ export function BillPage({ id }: { id: string }) {
       return true;
     } catch (e) { setError((e as Error).message); return false; }
   };
+  /** Antes de repetir un nombre, pregunta si es el invitado que ya estaba. */
+  const addUser = async (who: User, self: boolean) => {
+    const guest = bill.people.find((p) => p.userId === null && sameName(p.name, who.name));
+    if (!guest) return enter(api.addUser(id, who.id), self);
+    const same = await new Promise<boolean | null>((resolve) =>
+      setQuestion({ guest: guest.name, username: who.username, self, answer: resolve }));
+    setQuestion(null);
+    return same === null ? false : enter(api.addUser(id, who.id, same ? guest.id : undefined), self);
+  };
   const addAll = async (userIds: number[]) => {
-    for (const userId of userIds) if (!(await enter(api.addUser(id, userId), false))) break;
+    for (const f of friends?.friends.filter((x) => userIds.includes(x.id)) ?? []) if (!(await addUser(f, false))) break;
   };
   const add = (name: string) => enter(api.addPerson(id, name));
   const share = async (text: string, url?: string) => { if (await shareText(text, url)) setToast('Copiado'); };
@@ -75,6 +88,7 @@ export function BillPage({ id }: { id: string }) {
   const linked = user ? bill.people.find((p) => p.userId === user.id) : undefined;
   const me = bill.people.find((p) => p.id === meId) ?? linked;
   const canAdd = friends?.friends.filter((f) => !bill.people.some((p) => p.userId === f.id)) ?? [];
+  const dialog = question && <SamePerson {...question} />;
   const alert = error && <p className="error" role="alert">{error}</p>;
 
   if (!me) {
@@ -84,12 +98,14 @@ export function BillPage({ id }: { id: string }) {
         <p className="lead">{formatCents(split.total)} a repartir. ¿Quién eres?</p>
         <div className="people">
           {bill.people.map((p) => (
-            <button key={p.id} className="person" style={{ '--ink': ink.get(p.id) } as React.CSSProperties} onClick={() => choose(p.id)}>{p.name}</button>
+            <button key={p.id} className="person" style={{ '--ink': ink.get(p.id) } as React.CSSProperties}
+              onClick={() => (user && p.userId === null ? enter(api.addUser(id, user.id, p.id)) : choose(p.id))}>{p.name}</button>
           ))}
         </div>
-        {user && <button className="button primary" onClick={() => enter(api.addUser(id, user.id))}>Entrar como {user.name}</button>}
+        {user && <button className="button primary" onClick={() => addUser(user, true)}>Entrar como {user.name}</button>}
         <AddPerson label="No estoy en la lista" button="Entrar" onAdd={add} />
         {alert}
+        {dialog}
       </section>
     );
   }
@@ -134,7 +150,7 @@ export function BillPage({ id }: { id: string }) {
             <summary>Añadir amigos</summary>
             <div className="people">
               {groups.map((g) => <button key={g.id} className="person group" onClick={() => addAll(g.missing)}>+ {g.name}</button>)}
-              {canAdd.map((f) => <button key={f.id} className="person plain" onClick={() => enter(api.addUser(id, f.id), false)}>+ {f.name}</button>)}
+              {canAdd.map((f) => <button key={f.id} className="person plain" onClick={() => addUser(f, false)}>+ {f.name}</button>)}
             </div>
           </details>
         )}
@@ -204,6 +220,7 @@ export function BillPage({ id }: { id: string }) {
           <strong aria-live="polite">{formatCents(me.id === payer?.id || owes(me) <= 0 ? split.totals.get(me.id)! : owes(me))}</strong>
         </div>
       </div>
+      {dialog}
       {toast && <p className="toast" role="status">{toast}</p>}
     </>
   );

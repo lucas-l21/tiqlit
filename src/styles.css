@@ -182,4 +182,8 @@ summary { cursor: pointer; }
 .person.group[aria-pressed='true'] { box-shadow: none; }
 .review section { margin-top: 1rem; }
 
+dialog { width: min(26rem, calc(100vw - 2rem)); padding: 1.3rem; border: 1px solid var(--on-table-soft); border-radius: .8rem; background: var(--table); color: inherit; }
+dialog[open] { display: grid; gap: .8rem; }
+dialog::backdrop { background: rgb(0 0 0 / .55); }
+
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

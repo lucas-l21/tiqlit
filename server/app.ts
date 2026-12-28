@@ -107,6 +107,13 @@ export function createApp(store: Store, clientIp: (c: Context) => string = () =>
       const user = data.userId === me.id ? me : friendOf(me.id, data.userId);
       const already = bill.people.find((p) => p.userId === user.id);
       if (already) return c.json({ personId: already.id, bill });
+      // Ya estaba como invitado: se le asigna su usuario en vez de repetirlo.
+      if (data.personId !== undefined) {
+        const guest = bill.people.find((p) => p.id === data.personId) ?? fail(404, 'Esa persona ya no está en la cuenta.');
+        if (guest.userId !== null) fail(409, 'Esa persona ya tiene su propio usuario.');
+        store.linkPerson(bill.id, guest.id, user.id);
+        return c.json({ personId: guest.id, bill: publish(bill.id) });
+      }
       const name = freeName(user.name, bill.people.map((p) => p.name));
       const personId = store.addPerson(bill.id, { name, userId: user.id });
       return c.json({ personId, bill: publish(bill.id) }, 201);

@@ -24,7 +24,7 @@ export const api = {
     bills<{ id: string; personId: number }>('POST', '', data),
   get: (id: string) => bills<Bill>('GET', `/${id}`),
   addPerson: (id: string, name: string) => bills<{ personId: number; bill: Bill }>('POST', `/${id}/people`, { name }),
-  addUser: (id: string, userId: number) => bills<{ personId: number; bill: Bill }>('POST', `/${id}/people`, { userId }),
+  addUser: (id: string, userId: number, personId?: number) => bills<{ personId: number; bill: Bill }>('POST', `/${id}/people`, { userId, personId }),
   link: (id: string, personId: number) => bills<Bill>('PUT', `/${id}/people/${personId}/link`),
   edit: (id: string, edit: BillEdit) => bills<Bill>('PATCH', `/${id}`, edit),
   removePerson: (id: string, personId: number) => bills<Bill>('DELETE', `/${id}/people/${personId}`),

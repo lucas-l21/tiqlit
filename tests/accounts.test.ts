@@ -179,3 +179,21 @@ test('grupos: privados, solo con amigos y al día si la amistad termina', async 
   assert.deepEqual((await ana.call('GET', '/friends')).body.groups[0].memberIds, []);
   assert.deepEqual((await ana.call('DELETE', `/groups/${group.id}`)).body.groups, []);
 });
+
+test('un invitado con el mismo nombre se vincula en vez de repetirse', async () => {
+  const { join, browser } = setup();
+  const [ana, luis, eva] = [await join('ana'), await join('luis'), await join('eva')];
+  await luis.call('POST', `/invites/${ana.code}`);
+  const { id, personId } = (await browser().call('POST', '/bills', { title: 'Bar', personName: 'Ana', items })).body;
+  const guest = (await browser().call('POST', `/bills/${id}/people`, { name: 'Luis' })).body.personId;
+  const people = `/bills/${id}/people`;
+
+  // Solo uno mismo o sus amigos, y solo sobre invitados.
+  assert.equal((await ana.call('POST', people, { userId: eva.id, personId: guest })).status, 403);
+  assert.equal((await ana.call('POST', people, { userId: ana.id, personId: 1 })).status, 404);
+  assert.equal((await ana.call('POST', people, { userId: ana.id, personId })).body.personId, personId);
+  assert.equal((await eva.call('POST', people, { userId: eva.id, personId })).status, 409);
+  const done = (await ana.call('POST', people, { userId: luis.id, personId: guest })).body.bill.people;
+  assert.deepEqual(done.map((p: any) => [p.name, p.userId]), [['Ana', ana.id], ['Luis', luis.id]]);
+  assert.equal((await luis.call('GET', '/me/bills')).body.length, 1);
+});
