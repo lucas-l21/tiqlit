@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { balanceOf } from '../shared/balance.ts';
 import { splitBill } from '../shared/split.ts';
 import type { Item, Person } from '../shared/types.ts';
 
@@ -60,4 +61,16 @@ test('cuentas aleatorias: siempre cuadra y nadie se desvía un céntimo o más',
     assert.equal(sum + s.pending, s.total);
     exact.forEach((e, i) => assert.ok(Math.abs(e - s.totals.get(i + 1)!) < 1.000001));
   }
+});
+
+test('saldo: lo que te deben, lo que debes y lo ya pagado', () => {
+  const [ana, luis] = people(2) as [Person, Person];
+  const bill = (paid: number | null) => ({
+    id: 'x', rev: 1, title: 'Bar', payerId: ana.id, people: [ana, { ...luis, paid }], items: [item(1000, [[1, 1], [2, 1]]), item(300)],
+  });
+  const both = (b: ReturnType<typeof bill>) => b.people.map((p) => balanceOf(b, p).balance);
+  assert.deepEqual(both(bill(null)), [500, -500]);
+  assert.deepEqual(both(bill(200)), [300, -300]);
+  assert.deepEqual(both(bill(500)).map(Math.abs), [0, 0]);
+  assert.equal(balanceOf(bill(null), ana).pending, 300);
 });

@@ -4,6 +4,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { streamSSE } from 'hono/streaming';
+import type { BillSummary } from '../shared/account.ts';
+import { balanceOf } from '../shared/balance.ts';
 import { splitBill } from '../shared/split.ts';
 import type { Bill, NewItem } from '../shared/types.ts';
 import { accountRoutes, currentUser } from './account-routes.ts';
@@ -78,6 +80,19 @@ export function createApp(store: Store, clientIp: (c: Context) => string = () =>
   };
 
   app.route('/api', accountRoutes(accounts, clientIp));
+
+  app.get('/api/me/bills', (c) => {
+    const me = currentUser(c, accounts) ?? fail(401, 'Entra en tu cuenta para hacer esto.');
+    return c.json(accounts.bills(me.id).map(({ id, createdAt, personId }): BillSummary => {
+      const bill = store.getBill(id)!;
+      return {
+        id, createdAt, title: bill.title,
+        cents: bill.items.reduce((sum, i) => sum + i.cents, 0),
+        people: bill.people.map((p) => p.name),
+        ...balanceOf(bill, bill.people.find((p) => p.id === personId)!),
+      };
+    }));
+  });
 
   app.post('/api/bills', async (c) => {
     const data = await body(c);

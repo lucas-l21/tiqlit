@@ -1,4 +1,5 @@
 import { centsToInput, formatCents, parseCents } from '../shared/money.ts';
+import { Plus, X } from 'lucide-react';
 import type { NewItem } from '../shared/types.ts';
 
 /** Una línea tal como se escribe; `id` si ya existe en la cuenta. */
@@ -43,10 +44,10 @@ export function LineEditor(props: { lines: Line[]; onChange: (change: (all: Line
             aria-invalid={l.price !== '' && parseCents(l.price) === null}
             onChange={(e) => update(l.key, { price: e.target.value })} />
           <button type="button" className="remove" aria-label={`Quitar ${l.name || `línea ${i + 1}`}`}
-            onClick={() => onChange((all) => all.filter((x) => x.key !== l.key))}>×</button>
+            onClick={() => onChange((all) => all.filter((x) => x.key !== l.key))}><X /></button>
         </div>
       ))}
-      <button type="button" className="link add-line" onClick={() => onChange((all) => [...all, blankLine()])}>Añadir plato</button>
+      <button type="button" className="add-line" onClick={() => onChange((all) => [...all, blankLine()])}><Plus />Añadir plato</button>
       <div className="sum"><span>Suma</span><strong>{formatCents(sumLines(lines))}</strong></div>
       {props.children}
     </div>

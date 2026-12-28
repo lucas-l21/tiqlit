@@ -43,7 +43,6 @@ export function accountRoutes(accounts: Accounts, clientIp: (c: Context) => stri
   const signedIn = (c: Context) => currentUser(c, accounts) ?? fail(401, 'Entra en tu cuenta para hacer esto.');
 
   app.get('/me', (c) => c.json(currentUser(c, accounts)));
-  app.get('/me/bills', (c) => c.json(accounts.bills(signedIn(c).id)));
 
   app.post('/auth/register', async (c) => {
     limitIp(c);

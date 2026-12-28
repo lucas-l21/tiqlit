@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import type { BillSummary, Friends, Group, Me, User } from '../shared/account.ts';
+import type { Friends, Group, Me, User } from '../shared/account.ts';
 
 export const SESSION_DAYS = 180;
 const SCRYPT = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
@@ -212,16 +212,13 @@ export class Accounts {
     leave.run(b, a);
   }
 
-  bills(userId: number): BillSummary[] {
-    const rows = this.db
+  /** Cuentas en las que está, de la más reciente a la más antigua. */
+  bills(userId: number) {
+    return this.db
       .prepare(
-        `SELECT bills.id, title, created_at AS createdAt,
-           (SELECT coalesce(sum(cents), 0) FROM items WHERE bill_id = bills.id) AS cents
-         FROM bills JOIN people ON people.bill_id = bills.id
-         WHERE people.user_id = ? ORDER BY created_at DESC`,
+        `SELECT bills.id, created_at AS createdAt, people.id AS personId FROM bills
+         JOIN people ON people.bill_id = bills.id WHERE people.user_id = ? ORDER BY created_at DESC`,
       )
-      .all(userId) as Omit<BillSummary, 'people'>[];
-    const names = this.db.prepare('SELECT name FROM people WHERE bill_id = ? ORDER BY id');
-    return rows.map((r) => ({ ...r, people: (names.all(r.id) as { name: string }[]).map((p) => p.name) }));
+      .all(userId) as { id: string; createdAt: number; personId: number }[];
   }
 }

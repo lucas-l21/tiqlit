@@ -1,3 +1,4 @@
+import { Download } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 type InstallEvent = Event & { prompt: () => Promise<unknown> };
@@ -27,11 +28,11 @@ export function Install() {
 
   if (installed()) return null;
   if (pending) {
-    return <button className="link install" onClick={() => { void pending?.prompt(); pending = null; refresh((n) => n + 1); }}>Instalar tiqlit como app</button>;
+    return <button className="button" onClick={() => { void pending?.prompt(); pending = null; refresh((n) => n + 1); }}><Download />Instalar tiqlit como app</button>;
   }
   if (!isApple() && !isAndroid()) return null;
   return (
-    <details className="install">
+    <details className="card fold">
       <summary>Instalar tiqlit como app</summary>
       {isApple() ? (
         <ol><li>Abre esta página en Safari.</li><li>Toca el botón Compartir.</li><li>Elige «Añadir a pantalla de inicio».</li></ol>

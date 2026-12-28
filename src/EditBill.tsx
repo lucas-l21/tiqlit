@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { Bill, BillEdit, Person } from '../shared/types.ts';
 import { api } from './api.ts';
 import { LineEditor, readLines, toLine } from './LineEditor.tsx';
+import { Avatar, confirmAction, toast, TopBar } from './ui.tsx';
 
 export function EditBill({ bill, onSaved, onClose }: { bill: Bill; onSaved: (bill: Bill) => void; onClose: () => void }) {
   // Punto de partida: solo se envía lo que cambie respecto a esto.
@@ -10,8 +11,6 @@ export function EditBill({ bill, onSaved, onClose }: { bill: Bill; onSaved: (bil
   const [lines, setLines] = useState(() => bill.items.map(toLine));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); window.scrollTo(0, 0); }, []);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -39,38 +38,33 @@ export function EditBill({ bill, onSaved, onClose }: { bill: Bill; onSaved: (bil
 
   async function removePerson(p: Person) {
     const marked = bill.items.some((i) => i.claims.some((c) => c.personId === p.id));
-    if (!confirm(`¿Quitar a ${p.name}?${marked ? ' Lo que tenía marcado quedará sin marcar.' : ''}`)) return;
+    if (!(await confirmAction(`¿Quitar a ${p.name}?`, marked ? 'Lo que tenía marcado quedará sin marcar.' : 'Saldrá de esta cuenta.', 'Quitar'))) return;
     try {
       onSaved(await api.removePerson(bill.id, p.id));
-      setError(null);
-    } catch (err) { setError((err as Error).message); }
+    } catch (err) { toast((err as Error).message, true); }
   }
 
   return (
-    <form className="review" onSubmit={save}>
-      <h1 ref={heading} tabIndex={-1}>Editar la cuenta</h1>
-      <p className="lead">Lo que ya esté marcado se conserva.</p>
-      <div className="fields">
-        <label>Sitio<input value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} /></label>
-      </div>
+    <form className="task" onSubmit={save}>
+      <TopBar title="Editar la cuenta" back={`/t/${bill.id}`} />
+      <p className="soft">Lo que ya esté marcado se conserva.</p>
+      <div className="card fields"><label>Sitio<input value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} /></label></div>
       <LineEditor lines={lines} onChange={setLines} />
-      {error && <p className="error" role="alert">{error}</p>}
-      <button className="button primary" disabled={saving}>{saving ? 'Guardando…' : 'Guardar cambios'}</button>
-      <button type="button" className="button" onClick={onClose}>Volver sin guardar</button>
-
       <section aria-labelledby="edit-people">
         <h2 id="edit-people">Personas</h2>
-        <ul className="rows">
+        <ul className="card list">
           {bill.people.map((p) => (
-            <li key={p.id}>
-              <span>{p.name}</span>
-              {p.id === bill.payerId
-                ? <small>Pagó la cuenta</small>
-                : <button type="button" className="link" aria-label={`Quitar a ${p.name}`} onClick={() => removePerson(p)}>Quitar</button>}
+            <li key={p.id} className="row">
+              <Avatar name={p.name} /><span className="grow"><b>{p.name}</b>{p.id === bill.payerId && <small>Pagó la cuenta</small>}</span>
+              {p.id !== bill.payerId && <button type="button" className="button quiet small" aria-label={`Quitar a ${p.name}`} onClick={() => removePerson(p)}>Quitar</button>}
             </li>
           ))}
         </ul>
       </section>
+      <div className="dock">
+        {error && <p className="error" role="alert">{error}</p>}
+        <button className="button primary" disabled={saving}>{saving ? 'Guardando…' : 'Guardar cambios'}</button>
+      </div>
     </form>
   );
 }

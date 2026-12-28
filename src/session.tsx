@@ -29,6 +29,6 @@ export function useFriends() {
 /** Solo rutas propias: evita que un enlace manipulado saque de la web al entrar. */
 export function returnPath() {
   const path = new URLSearchParams(location.search).get('volver') ?? '';
-  return /^\/(t|amigo)\/[\w-]+$/.test(path) ? path : null;
+  return /^\/(amigos|(t|amigo)\/[\w-]+)$/.test(path) ? path : null;
 }
 export const signInHref = () => `/cuenta?volver=${encodeURIComponent(location.pathname)}`;
