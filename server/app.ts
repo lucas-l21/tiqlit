@@ -4,6 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { streamSSE } from 'hono/streaming';
+import { splitBill } from '../shared/split.ts';
 import type { Bill, NewItem } from '../shared/types.ts';
 import { accountRoutes, currentUser } from './account-routes.ts';
 import { Accounts } from './accounts.ts';
@@ -16,7 +17,7 @@ function integer(value: unknown, min: number, max: number, label: string): numbe
 }
 
 function parseItems(value: unknown): NewItem[] {
-  if (!Array.isArray(value) || value.length === 0) return fail(400, 'Añade al menos un plato.');
+  if (!Array.isArray(value)) return fail(400, 'Petición no válida.');
   if (value.length > LIMITS.items) return fail(400, `Como mucho ${LIMITS.items} platos por cuenta.`);
   return value.map((raw) => ({
     name: text(raw?.name, 80, 'el nombre de un plato'),
@@ -81,6 +82,7 @@ export function createApp(store: Store, clientIp: (c: Context) => string = () =>
   app.post('/api/bills', async (c) => {
     const data = await body(c);
     const items = parseItems(data.items);
+    if (!items.length) fail(400, 'Añade al menos un plato.');
     const title = text(data.title, 60, 'el nombre del sitio');
     const me = currentUser(c, accounts);
     const people: NewPerson[] = [{ name: text(data.personName, 30, 'tu nombre'), userId: me?.id ?? null }];
@@ -117,6 +119,42 @@ export function createApp(store: Store, clientIp: (c: Context) => string = () =>
     return c.json({ personId, bill: publish(bill.id) }, 201);
   });
 
+  app.patch('/api/bills/:id', async (c) => {
+    const data = await body(c);
+    const bill = find(c);
+    const add = parseItems(data.add);
+    const fields = parseItems(data.update);
+    const update = fields.map((item, i) => ({ ...item, id: (data.update as { id: unknown }[])[i]!.id as number }));
+    const exists = (id: unknown) => bill.items.some((i) => i.id === id);
+    if (!update.every((i) => exists(i.id))) fail(409, 'Alguien ha quitado un plato que estabas cambiando. Vuelve a abrir la edición.');
+    const remove = (Array.isArray(data.remove) ? [...new Set(data.remove)] : []).filter(exists) as number[];
+    const count = bill.items.length + add.length - remove.length;
+    if (count < 1) fail(400, 'La cuenta necesita al menos un plato.');
+    if (count > LIMITS.items) fail(400, `Como mucho ${LIMITS.items} platos por cuenta.`);
+    const title = data.title === undefined ? undefined : text(data.title, 60, 'el nombre del sitio');
+    store.editBill(bill.id, { title, add, update, remove });
+    return c.json(publish(bill.id));
+  });
+
+  app.delete('/api/bills/:id/people/:personId', (c) => {
+    const bill = find(c);
+    const personId = personIn(bill, Number(c.req.param('personId')));
+    if (personId === bill.payerId) fail(400, 'Es quien ha pagado. Cambia eso antes de quitarle.');
+    store.removePerson(bill.id, personId);
+    return c.json(publish(bill.id));
+  });
+
+  /** Se guarda el importe, no un sí o no: si la cuenta cambia después, se ve la diferencia. */
+  app.put('/api/bills/:id/people/:personId/paid', async (c) => {
+    const data = await body(c);
+    const bill = find(c);
+    const personId = personIn(bill, Number(c.req.param('personId')));
+    if (personId === bill.payerId) fail(400, 'Es quien ha pagado la cuenta.');
+    if (typeof data.paid !== 'boolean') fail(400, 'Petición no válida.');
+    store.setPaid(bill.id, personId, data.paid ? splitBill(bill.items, bill.people).totals.get(personId)! : null);
+    return c.json(publish(bill.id));
+  });
+
   /** Quien entró como invitado puede guardar la cuenta en su usuario. */
   app.put('/api/bills/:id/people/:personId/link', (c) => {
     const me = currentUser(c, accounts) ?? fail(401, 'Entra en tu cuenta para hacer esto.');
@@ -132,7 +170,8 @@ export function createApp(store: Store, clientIp: (c: Context) => string = () =>
   app.put('/api/bills/:id/payer', async (c) => {
     const data = await body(c);
     const bill = find(c);
-    store.setPayer(bill.id, personIn(bill, data.personId));
+    const payerId = personIn(bill, data.personId);
+    if (payerId !== bill.payerId) store.setPayer(bill.id, payerId);
     return c.json(publish(bill.id));
   });
 

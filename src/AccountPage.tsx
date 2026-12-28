@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { MIN_PASSWORD } from '../shared/account.ts';
 import type { Me, User } from '../shared/account.ts';
 import { account } from './api.ts';
+import { Groups } from './Groups.tsx';
 import { returnPath, useFriends, useSession } from './session.tsx';
 import { shareText } from './share.ts';
 
@@ -164,6 +165,8 @@ function Profile({ me }: { me: Me }) {
         </ul>
         {other.alert}
       </section>
+
+      {!!friends?.friends.length && <Groups friends={friends} onChange={setFriends} />}
 
       <section className="settings">
         <button className="button" onClick={() => other.run(async () => { await account.logout(); setMe(null); })}>Salir</button>

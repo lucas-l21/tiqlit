@@ -84,7 +84,7 @@ test('amistad por solicitud: solo la acepta quien la recibe', async () => {
   assert.equal((await luis.call('GET', '/friends')).body.incoming[0].username, 'ana');
   assert.equal((await luis.call('POST', `/friends/${ana.id}/accept`)).body.friends[0].username, 'ana');
   assert.equal((await ana.call('GET', '/friends')).body.friends[0].username, 'luis');
-  assert.deepEqual((await ana.call('DELETE', `/friends/${luis.id}`)).body, { friends: [], incoming: [], outgoing: [] });
+  assert.deepEqual((await ana.call('DELETE', `/friends/${luis.id}`)).body, { friends: [], incoming: [], outgoing: [], groups: [] });
 });
 
 test('solicitudes cruzadas y enlace de amistad', async () => {
@@ -155,8 +155,27 @@ test('actualiza una base de datos de la primera versión', () => {
     old.close();
     for (let i = 0; i < 2; i++) {
       const store = new Store(join(dir, 'a.db'));
-      assert.deepEqual(store.getBill('x')!.people, [{ id: 1, name: 'Ana', userId: null }]);
+      assert.deepEqual(store.getBill('x')!.people, [{ id: 1, name: 'Ana', userId: null, paid: null }]);
       store.close();
     }
   } finally { rmSync(dir, { recursive: true }); }
+});
+
+test('grupos: privados, solo con amigos y al día si la amistad termina', async () => {
+  const { join } = setup();
+  const [ana, luis, eva] = [await join('ana'), await join('luis'), await join('eva')];
+  await luis.call('POST', `/invites/${ana.code}`);
+  assert.equal((await ana.call('POST', '/groups', { name: 'Piso', memberIds: [luis.id, eva.id] })).status, 403);
+  assert.equal((await ana.call('POST', '/groups', { name: 'Piso', memberIds: [] })).status, 400);
+  const [group] = (await ana.call('POST', '/groups', { name: 'Piso', memberIds: [luis.id, luis.id] })).body.groups;
+  assert.deepEqual([group.name, group.memberIds], ['Piso', [luis.id]]);
+
+  assert.deepEqual((await luis.call('GET', '/friends')).body.groups, []);
+  assert.equal((await luis.call('PUT', `/groups/${group.id}`, { name: 'Mío', memberIds: [ana.id] })).status, 404);
+  await luis.call('DELETE', `/groups/${group.id}`);
+  assert.equal((await ana.call('PUT', `/groups/${group.id}`, { name: 'Casa', memberIds: [luis.id] })).body.groups[0].name, 'Casa');
+
+  await luis.call('DELETE', `/friends/${ana.id}`);
+  assert.deepEqual((await ana.call('GET', '/friends')).body.groups[0].memberIds, []);
+  assert.deepEqual((await ana.call('DELETE', `/groups/${group.id}`)).body.groups, []);
 });

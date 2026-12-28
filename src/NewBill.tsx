@@ -1,16 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { centsToInput, formatCents, parseCents } from '../shared/money.ts';
+import { formatCents } from '../shared/money.ts';
 import type { BillSummary } from '../shared/account.ts';
 import { account, api, identity } from './api.ts';
 import { Install } from './Install.tsx';
+import { blankLine, LineEditor, readLines, sumLines, toLine, type Line } from './LineEditor.tsx';
 import { readReceipt, sampleReceipt } from './ocr.ts';
 import { useFriends, useSession } from './session.tsx';
 
-type Line = { key: number; name: string; qty: string; price: string };
 type Draft = { lines: Line[]; ticketTotal: number | null; photo: string | null; notice: string | null };
-
-let nextKey = 0;
-const blank = (): Line => ({ key: nextKey++, name: '', qty: '1', price: '' });
 
 export function NewBill() {
   const [progress, setProgress] = useState<number | null>(null);
@@ -24,9 +21,7 @@ export function NewBill() {
       photo = URL.createObjectURL(blob);
       const { items, total } = await readReceipt(blob, setProgress);
       setDraft({
-        lines: items.length
-          ? items.map((i) => ({ key: nextKey++, name: i.name, qty: String(i.qty), price: centsToInput(i.cents) }))
-          : [blank()],
+        lines: items.length ? items.map(toLine) : [blankLine()],
         ticketTotal: total,
         photo,
         notice: items.length ? null : 'No he encontrado platos en la foto. Prueba con otra más cerca y con luz, o escríbelos aquí.',
@@ -34,7 +29,7 @@ export function NewBill() {
     } catch (e) {
       console.error(e);
       setDraft({
-        lines: [blank()], ticketTotal: null, photo,
+        lines: [blankLine()], ticketTotal: null, photo,
         notice: 'No he podido leer esa imagen. Prueba con otra foto o escribe los platos aquí.',
       });
     } finally {
@@ -68,7 +63,7 @@ export function NewBill() {
       <PhotoButton label="Elegir una imagen" className="button" onPick={(f) => read(async () => f)} />
       <div className="start-more">
         <button className="link" onClick={() => read(sampleReceipt)}>Probar con un ticket de ejemplo</button>
-        <button className="link" onClick={() => setDraft({ lines: [blank()], ticketTotal: null, photo: null, notice: null })}>
+        <button className="link" onClick={() => setDraft({ lines: [blankLine()], ticketTotal: null, photo: null, notice: null })}>
           Escribirlo a mano
         </button>
       </div>
@@ -132,29 +127,17 @@ function Review({ draft, onBack }: { draft: Draft; onBack: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); window.scrollTo(0, 0); }, []);
 
-  const update = (key: number, change: Partial<Line>) =>
-    setLines((all) => all.map((l) => (l.key === key ? { ...l, ...change } : l)));
-
-  const sum = lines.reduce((s, l) => s + (parseCents(l.price) ?? 0), 0);
+  const sum = sumLines(lines);
   const diff = draft.ticketTotal === null ? null : draft.ticketTotal - sum;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    const used = lines.filter((l) => l.name.trim() || l.price.trim());
-    const items = [];
-    for (const l of used) {
-      const cents = parseCents(l.price);
-      const qty = Number(l.qty);
-      if (!l.name.trim()) return setError('Hay un importe sin nombre de plato.');
-      if (cents === null) return setError(`Revisa el importe de «${l.name}».`);
-      if (!Number.isInteger(qty) || qty < 1 || qty > 99) return setError(`Revisa la cantidad de «${l.name}».`);
-      items.push({ name: l.name, qty, cents });
-    }
-    if (!items.length) return setError('Añade al menos un plato con su importe.');
+    const read = readLines(lines);
+    if ('error' in read) return setError(read.error);
     setSaving(true);
     setError(null);
     try {
-      const { id, personId } = await api.create({ title: title.trim() || 'La cuenta', personName: name, items, friendIds });
+      const { id, personId } = await api.create({ title: title.trim() || 'La cuenta', personName: name, items: read.items, friendIds });
       identity.set(id, personId);
       location.assign(`/t/${id}`);
     } catch (err) {
@@ -176,23 +159,7 @@ function Review({ draft, onBack }: { draft: Draft; onBack: () => void }) {
         </details>
       )}
 
-      <div className="paper">
-        <div className="edit-row edit-head" aria-hidden="true"><span>Ud.</span><span>Plato</span><span>Importe</span><span /></div>
-        {lines.map((l, i) => (
-          <div className="edit-row" key={l.key}>
-            <input aria-label={`Unidades, línea ${i + 1}`} inputMode="numeric" value={l.qty} maxLength={2}
-              onChange={(e) => update(l.key, { qty: e.target.value })} />
-            <textarea aria-label={`Plato, línea ${i + 1}`} rows={1} value={l.name} maxLength={80} placeholder="Plato"
-              onChange={(e) => update(l.key, { name: e.target.value.replace(/\n/g, ' ') })} />
-            <input aria-label={`Importe total, línea ${i + 1}`} inputMode="decimal" value={l.price} placeholder="0,00"
-              aria-invalid={l.price !== '' && parseCents(l.price) === null}
-              onChange={(e) => update(l.key, { price: e.target.value })} />
-            <button type="button" className="remove" aria-label={`Quitar ${l.name || `línea ${i + 1}`}`}
-              onClick={() => setLines((all) => all.filter((x) => x.key !== l.key))}>×</button>
-          </div>
-        ))}
-        <button type="button" className="link add-line" onClick={() => setLines((all) => [...all, blank()])}>Añadir plato</button>
-        <div className="sum"><span>Suma</span><strong>{formatCents(sum)}</strong></div>
+      <LineEditor lines={lines} onChange={setLines}>
         {diff !== null && (
           <p className={diff === 0 ? 'check ok' : 'check warn'}>
             {diff === 0
@@ -200,7 +167,7 @@ function Review({ draft, onBack }: { draft: Draft; onBack: () => void }) {
               : `El ticket dice ${formatCents(draft.ticketTotal!)}: ${diff > 0 ? 'faltan' : 'sobran'} ${formatCents(Math.abs(diff))}.`}
           </p>
         )}
-      </div>
+      </LineEditor>
 
       <div className="fields">
         <label>Tu nombre<input required value={name} maxLength={30} autoComplete="given-name" onChange={(e) => setName(e.target.value)} /></label>
@@ -210,6 +177,11 @@ function Review({ draft, onBack }: { draft: Draft; onBack: () => void }) {
         <fieldset className="pick">
           <legend>¿Quién más estaba?</legend>
           <div className="people">
+            {friends.groups.filter((g) => g.memberIds.length).map((g) => {
+              const on = g.memberIds.every((id) => friendIds.includes(id));
+              return <button type="button" key={g.id} className="person group" aria-pressed={on}
+                onClick={() => setFriendIds((ids) => [...ids.filter((i) => !g.memberIds.includes(i)), ...(on ? [] : g.memberIds)])}>{g.name}</button>;
+            })}
             {friends.friends.map((f) => {
               const on = friendIds.includes(f.id);
               return <button type="button" key={f.id} className="person" aria-pressed={on}

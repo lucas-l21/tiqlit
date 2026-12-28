@@ -3,6 +3,7 @@ import { formatCents } from '../shared/money.ts';
 import { splitBill } from '../shared/split.ts';
 import type { Bill, Item, Person } from '../shared/types.ts';
 import { api, identity } from './api.ts';
+import { EditBill } from './EditBill.tsx';
 import { useFriends, useSession } from './session.tsx';
 import { shareText } from './share.ts';
 
@@ -15,6 +16,7 @@ export function BillPage({ id }: { id: string }) {
   const [meId, setMeId] = useState(() => identity.get(id));
   const [error, setError] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
+  const [editing, setEditing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Las respuestas y los avisos en directo pueden llegar cruzados: gana la revisión más alta.
@@ -62,6 +64,9 @@ export function BillPage({ id }: { id: string }) {
       return true;
     } catch (e) { setError((e as Error).message); return false; }
   };
+  const addAll = async (userIds: number[]) => {
+    for (const userId of userIds) if (!(await enter(api.addUser(id, userId), false))) break;
+  };
   const add = (name: string) => enter(api.addPerson(id, name));
   const share = async (text: string, url?: string) => { if (await shareText(text, url)) setToast('Copiado'); };
   const shareLink = () => share(`Marca lo que has pedido en «${bill.title}»:`, location.href);
@@ -89,12 +94,22 @@ export function BillPage({ id }: { id: string }) {
     );
   }
 
+  if (editing) return <EditBill bill={bill} onSaved={receive} onClose={() => setEditing(false)} />;
+
   const payer = bill.people.find((p) => p.id === bill.payerId);
-  const debts = bill.people.filter((p) => p.id !== payer?.id && split.totals.get(p.id)! > 0);
+  const owes = (p: Person) => (p.id === payer?.id ? 0 : split.totals.get(p.id)! - (p.paid ?? 0));
+  const debts = bill.people.filter((p) => owes(p) > 0);
+  const toCollect = debts.reduce((sum, p) => sum + owes(p), 0);
+  const anyPaid = bill.people.some((p) => p.paid !== null);
+  const groups = friends?.groups.map((g) => ({ ...g, missing: g.memberIds.filter((m) => canAdd.some((f) => f.id === m)) }))
+    .filter((g) => g.missing.length) ?? [];
+  const barLabel = me.id === payer?.id ? `Lo tuyo, ${me.name}`
+    : me.paid !== null && owes(me) <= 0 ? `${me.name} ya ha pagado`
+    : `${me.name} debe a ${payer?.name ?? 'quien pagó'}`;
   const summary = [
     `${bill.title}: ${formatCents(split.total)}`,
     payer ? `Bizum a ${payer.name}:` : 'Cada uno:',
-    ...debts.map((p) => `• ${p.name}: ${formatCents(split.totals.get(p.id)!)}`),
+    ...debts.map((p) => `• ${p.name}: ${formatCents(owes(p))}`),
     ...(split.pending ? [`Faltan por marcar ${formatCents(split.pending)}`] : []),
   ].join('\n');
 
@@ -118,6 +133,7 @@ export function BillPage({ id }: { id: string }) {
           <details className="add-person">
             <summary>Añadir amigos</summary>
             <div className="people">
+              {groups.map((g) => <button key={g.id} className="person group" onClick={() => addAll(g.missing)}>+ {g.name}</button>)}
               {canAdd.map((f) => <button key={f.id} className="person plain" onClick={() => enter(api.addUser(id, f.id), false)}>+ {f.name}</button>)}
             </div>
           </details>
@@ -132,7 +148,7 @@ export function BillPage({ id }: { id: string }) {
       </section>
 
       <section className="paper" aria-label="Platos">
-        <p className="hint">Toca lo que has pedido.</p>
+        <div className="hint"><span>Toca lo que has pedido.</span><button className="link" onClick={() => setEditing(true)}>Editar</button></div>
         <ul className="lines">
           {bill.items.map((item) => (
             <Line key={item.id} item={item} people={bill.people} me={me} ink={ink}
@@ -146,7 +162,10 @@ export function BillPage({ id }: { id: string }) {
       <section className="accounts" aria-labelledby="accounts">
         <h2 id="accounts">Quién debe cuánto</h2>
         <label className="payer">Ha pagado
-          <select value={payer?.id ?? ''} onChange={(e) => run(api.setPayer(id, Number(e.target.value)))}>
+          <select value={payer?.id ?? ''} onChange={(e) => {
+            const next = Number(e.target.value);
+            if (!anyPaid || confirm('Se borrarán los pagos marcados, porque eran para otra persona. ¿Seguir?')) void run(api.setPayer(id, next));
+          }}>
             {bill.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
@@ -154,14 +173,26 @@ export function BillPage({ id }: { id: string }) {
           {bill.people.map((p) => (
             <li key={p.id}>
               <span className="swatch" style={{ background: ink.get(p.id) }} />
-              <span>{p.name}{p.id === payer?.id && <small> ya ha pagado</small>}</span>
+              <span>{p.name}<small className="under">{payNote(p, p.id === payer?.id, owes(p))}</small></span>
               <strong>{formatCents(split.totals.get(p.id)!)}</strong>
+              {p.id !== payer?.id && (p.paid !== null || owes(p) > 0) && (
+                <button className="pay" aria-pressed={p.paid !== null && owes(p) === 0}
+                  aria-label={p.paid !== null && owes(p) === 0 ? `Desmarcar el pago de ${p.name}` : `Marcar que ${p.name} ha pagado`}
+                  onClick={() => run(api.setPaid(id, p.id, !(p.paid !== null && owes(p) === 0)))}>
+                  {p.paid !== null && owes(p) === 0 ? '✓ Pagado' : 'Marcar pago'}
+                </button>
+              )}
             </li>
           ))}
           {split.pending !== 0 && (
             <li className="pending"><span className="swatch" /><span>Sin marcar</span><strong>{formatCents(split.pending)}</strong></li>
           )}
         </ul>
+        <p role="status">
+          {toCollect > 0
+            ? <>Faltan por cobrar <strong>{formatCents(toCollect)}</strong></>
+            : split.pending === 0 && anyPaid && 'Todo cobrado. Cuenta cerrada.'}
+        </p>
         {debts.length > 0 && <button className="button" onClick={() => share(summary)}>Enviar el resumen para el Bizum</button>}
         <p className="fine">Quien tenga el enlace puede ver y cambiar esta cuenta. Se borra sola a los 30 días.</p>
       </section>
@@ -169,13 +200,20 @@ export function BillPage({ id }: { id: string }) {
       <div className="bar">
         {alert}
         <div>
-          <span>{me.id === payer?.id ? `Lo tuyo, ${me.name}` : `${me.name} debe a ${payer?.name ?? 'quien pagó'}`}</span>
-          <strong aria-live="polite">{formatCents(split.totals.get(me.id)!)}</strong>
+          <span>{barLabel}</span>
+          <strong aria-live="polite">{formatCents(me.id === payer?.id || owes(me) <= 0 ? split.totals.get(me.id)! : owes(me))}</strong>
         </div>
       </div>
       {toast && <p className="toast" role="status">{toast}</p>}
     </>
   );
+}
+
+/** Avisa si la cuenta ha cambiado después de que alguien pagara. */
+function payNote(p: Person, isPayer: boolean, left: number) {
+  if (isPayer) return 'Pagó la cuenta';
+  if (p.paid === null || left === 0) return null;
+  return `Pagó ${formatCents(p.paid)}: ${left > 0 ? `faltan ${formatCents(left)}` : `sobran ${formatCents(-left)}`}`;
 }
 
 function AddPerson({ label, button, onAdd }: { label: string; button: string; onAdd: (name: string) => Promise<boolean> }) {

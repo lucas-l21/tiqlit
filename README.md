@@ -7,9 +7,11 @@ Haz una foto a la cuenta del restaurante, pasa el enlace y que cada uno marque l
 - **Lee el ticket en el navegador** con [Tesseract.js](https://github.com/naptha/tesseract.js). La foto no se sube a ningún sitio.
 - **Permite repasar** platos, cantidades e importes, y avisa si la suma no cuadra con el total del ticket.
 - **Se comparte con un enlace**, sin registro obligatorio. Los cambios de cada persona aparecen en directo.
-- **Cuentas de usuario opcionales**, con amigos a los que añadir con un toque y la lista de tus cuentas. Quien entró como invitado puede guardar la suya después.
+- **Cuentas de usuario opcionales**, con amigos y grupos a los que añadir con un toque y la lista de tus cuentas. Quien entró como invitado puede guardar la suya después.
 - **Se instala como app** en Android e iOS desde el navegador, y lee tickets también sin conexión.
 - **Reparte platos al centro**, unidades sueltas (2 de 4 cañas) y partes desiguales.
+- **Se puede corregir después**: platos, importes y personas, aunque ya esté compartida. Si dos personas editan a la vez, solo se guarda lo que ha cambiado cada una.
+- **Lleva la cuenta de los pagos**: quién ha devuelto su parte y cuánto falta. Si la cuenta cambia después, muestra la diferencia.
 - **Cuadra al céntimo**: lo de todos más lo que falta por marcar suma siempre el total.
 
 ## Ponerlo en marcha
@@ -55,7 +57,7 @@ Pruebas: `npm test` y `npm run typecheck`.
 ## Límites conocidos
 
 - La lectura falla más con tickets arrugados, muy borrosos o con mucho ruido. Por eso siempre hay un paso de repaso.
-- Los platos no se pueden editar una vez creada la cuenta.
+- Los pagos se marcan a mano: tiqlit no puede comprobar los Bizum.
 - Quien tenga el enlace puede ver y cambiar la cuenta. Las cuentas se borran a los 30 días.
 - En iPhone, los enlaces recibidos se abren en Safari y no en la app instalada. Con usuario, la cuenta aparece también en la app.
 - No hay avisos: las solicitudes y cuentas nuevas se ven al abrir la app.

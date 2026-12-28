@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import type { Bill, NewItem } from '../shared/types.ts';
+import type { Bill, BillEdit, NewItem } from '../shared/types.ts';
 
 export const LIMITS = { people: 40, items: 150, days: 30 };
 
@@ -9,6 +9,7 @@ type ItemRow = { id: number; name: string; qty: number; cents: number; shared: n
 
 export class Store {
   readonly db: DatabaseSync;
+  private lastId = 0;
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
@@ -36,6 +37,17 @@ export class Store {
         PRIMARY KEY (requester, addressee)
       ) STRICT;
       CREATE INDEX IF NOT EXISTS friendships_addressee ON friendships(addressee);
+      CREATE TABLE IF NOT EXISTS groups (
+        id INTEGER PRIMARY KEY,
+        owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS groups_owner ON groups(owner_id);
+      CREATE TABLE IF NOT EXISTS group_members (
+        group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (group_id, user_id)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS bills (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -65,11 +77,12 @@ export class Store {
         PRIMARY KEY (item_id, person_id)
       ) STRICT;
     `);
-    // Las bases de datos de la primera versión no tenían usuarios.
+    // Columnas que no existían en versiones anteriores.
     const columns = this.db.prepare('PRAGMA table_info(people)').all() as { name: string }[];
     if (!columns.some((c) => c.name === 'user_id')) {
       this.db.exec('ALTER TABLE people ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL');
     }
+    if (!columns.some((c) => c.name === 'paid')) this.db.exec('ALTER TABLE people ADD COLUMN paid INTEGER');
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS people_user ON people(user_id, bill_id) WHERE user_id IS NOT NULL');
   }
 
@@ -85,6 +98,14 @@ export class Store {
     }
   }
 
+  /**
+   * SQLite reutiliza los id al borrar la última fila. Aquí no puede pasar: un móvil que recuerda
+   * ser la persona 5 acabaría siendo otra. Siempre crecen y son mayores que los antiguos.
+   */
+  private nextId() {
+    return (this.lastId = Math.max(this.lastId + 1, Date.now() * 1000));
+  }
+
   private touch(billId: string) {
     this.db.prepare('UPDATE bills SET rev = rev + 1 WHERE id = ?').run(billId);
   }
@@ -95,8 +116,7 @@ export class Store {
     return this.tx(() => {
       this.deleteExpired();
       this.db.prepare('INSERT INTO bills (id, title, created_at) VALUES (?, ?, ?)').run(id, title, Date.now());
-      const insert = this.db.prepare('INSERT INTO items (bill_id, name, qty, cents) VALUES (?, ?, ?, ?)');
-      for (const i of items) insert.run(id, i.name, i.qty, i.cents);
+      this.insertItems(id, items);
       const [personId] = people.map((p) => this.insertPerson(id, p));
       this.db.prepare('UPDATE bills SET payer_id = ? WHERE id = ?').run(personId!, id);
       return { id, personId: personId! };
@@ -107,11 +127,41 @@ export class Store {
     this.db.prepare('DELETE FROM bills WHERE created_at < ?').run(now - LIMITS.days * 86_400_000);
   }
 
+  private insertItems(billId: string, items: NewItem[]) {
+    const insert = this.db.prepare('INSERT INTO items (id, bill_id, name, qty, cents) VALUES (?, ?, ?, ?, ?)');
+    for (const i of items) insert.run(this.nextId(), billId, i.name, i.qty, i.cents);
+  }
+
+  editBill(billId: string, edit: BillEdit) {
+    this.tx(() => {
+      if (edit.title !== undefined) this.db.prepare('UPDATE bills SET title = ? WHERE id = ?').run(edit.title, billId);
+      const update = this.db.prepare('UPDATE items SET name = ?, qty = ?, cents = ? WHERE id = ? AND bill_id = ?');
+      for (const i of edit.update) update.run(i.name, i.qty, i.cents, i.id, billId);
+      const remove = this.db.prepare('DELETE FROM items WHERE id = ? AND bill_id = ?');
+      for (const id of edit.remove) remove.run(id, billId);
+      this.insertItems(billId, edit.add);
+      this.touch(billId);
+    });
+  }
+
+  removePerson(billId: string, personId: number) {
+    this.tx(() => {
+      this.db.prepare('DELETE FROM people WHERE id = ? AND bill_id = ?').run(personId, billId);
+      this.touch(billId);
+    });
+  }
+
+  setPaid(billId: string, personId: number, cents: number | null) {
+    this.tx(() => {
+      this.db.prepare('UPDATE people SET paid = ? WHERE id = ? AND bill_id = ?').run(cents, personId, billId);
+      this.touch(billId);
+    });
+  }
+
   private insertPerson(billId: string, { name, userId }: NewPerson) {
-    const { lastInsertRowid } = this.db
-      .prepare('INSERT INTO people (bill_id, name, user_id) VALUES (?, ?, ?)')
-      .run(billId, name, userId);
-    return Number(lastInsertRowid);
+    const id = this.nextId();
+    this.db.prepare('INSERT INTO people (id, bill_id, name, user_id) VALUES (?, ?, ?, ?)').run(id, billId, name, userId);
+    return id;
   }
 
   linkPerson(billId: string, personId: number, userId: number) {
@@ -132,6 +182,8 @@ export class Store {
   setPayer(billId: string, personId: number) {
     this.tx(() => {
       this.db.prepare('UPDATE bills SET payer_id = ? WHERE id = ?').run(personId, billId);
+      // Lo devuelto era para quien había pagado antes.
+      this.db.prepare('UPDATE people SET paid = NULL WHERE bill_id = ?').run(billId);
       this.touch(billId);
     });
   }
@@ -161,7 +213,7 @@ export class Store {
       | { title: string; rev: number; payer_id: number | null }
       | undefined;
     if (!bill) return null;
-    const people = this.db.prepare('SELECT id, name, user_id AS userId FROM people WHERE bill_id = ? ORDER BY id').all(id) as Bill['people'];
+    const people = this.db.prepare('SELECT id, name, user_id AS userId, paid FROM people WHERE bill_id = ? ORDER BY id').all(id) as Bill['people'];
     const items = this.db
       .prepare('SELECT id, name, qty, cents, shared FROM items WHERE bill_id = ? ORDER BY id')
       .all(id) as ItemRow[];

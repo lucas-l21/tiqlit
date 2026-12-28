@@ -1,5 +1,5 @@
 import type { BillSummary, Friends, Me } from '../shared/account.ts';
-import type { Bill, NewItem } from '../shared/types.ts';
+import type { Bill, BillEdit, NewItem } from '../shared/types.ts';
 
 async function request<T>(method: string, path: string, data?: unknown): Promise<T> {
   let res: Response;
@@ -26,6 +26,9 @@ export const api = {
   addPerson: (id: string, name: string) => bills<{ personId: number; bill: Bill }>('POST', `/${id}/people`, { name }),
   addUser: (id: string, userId: number) => bills<{ personId: number; bill: Bill }>('POST', `/${id}/people`, { userId }),
   link: (id: string, personId: number) => bills<Bill>('PUT', `/${id}/people/${personId}/link`),
+  edit: (id: string, edit: BillEdit) => bills<Bill>('PATCH', `/${id}`, edit),
+  removePerson: (id: string, personId: number) => bills<Bill>('DELETE', `/${id}/people/${personId}`),
+  setPaid: (id: string, personId: number, paid: boolean) => bills<Bill>('PUT', `/${id}/people/${personId}/paid`, { paid }),
   setPayer: (id: string, personId: number) => bills<Bill>('PUT', `/${id}/payer`, { personId }),
   setShared: (id: string, itemId: number, shared: boolean) =>
     bills<Bill>('PUT', `/${id}/items/${itemId}/shared`, { shared }),
@@ -48,6 +51,9 @@ export const account = {
   askFriend: (username: string) => request<Friends>('POST', '/friends', { username }),
   acceptFriend: (id: number) => request<Friends>('POST', `/friends/${id}/accept`),
   removeFriend: (id: number) => request<Friends>('DELETE', `/friends/${id}`),
+  saveGroup: (data: { name: string; memberIds: number[] }, id?: number) =>
+    id === undefined ? request<Friends>('POST', '/groups', data) : request<Friends>('PUT', `/groups/${id}`, data),
+  removeGroup: (id: number) => request<Friends>('DELETE', `/groups/${id}`),
   invite: (code: string) => request<{ name: string; username: string }>('GET', `/invites/${code}`),
   acceptInvite: (code: string) => request<Friends>('POST', `/invites/${code}`),
 };

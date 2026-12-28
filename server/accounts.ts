@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import type { BillSummary, Friends, Me, User } from '../shared/account.ts';
+import type { BillSummary, Friends, Group, Me, User } from '../shared/account.ts';
 
 export const SESSION_DAYS = 180;
 const SCRYPT = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
@@ -135,7 +135,42 @@ export class Accounts {
       friends: pick((r) => r.accepted === 1),
       incoming: pick((r) => !r.accepted && !r.mine),
       outgoing: pick((r) => !r.accepted && !!r.mine),
+      groups: this.groups(userId),
     };
+  }
+
+  private groups(ownerId: number): Group[] {
+    const groups = this.db
+      .prepare('SELECT id, name FROM groups WHERE owner_id = ? ORDER BY name COLLATE NOCASE')
+      .all(ownerId) as Omit<Group, 'memberIds'>[];
+    const members = this.db.prepare('SELECT user_id AS id FROM group_members WHERE group_id = ?');
+    return groups.map((g) => ({ ...g, memberIds: (members.all(g.id) as { id: number }[]).map((m) => m.id) }));
+  }
+
+  /** Crea el grupo, o cambia uno propio si se indica cuál. */
+  saveGroup(ownerId: number, name: string, memberIds: number[], groupId?: number): boolean {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      let id = groupId;
+      if (id === undefined) {
+        id = Number(this.db.prepare('INSERT INTO groups (owner_id, name) VALUES (?, ?)').run(ownerId, name).lastInsertRowid);
+      } else if (!this.db.prepare('UPDATE groups SET name = ? WHERE id = ? AND owner_id = ?').run(name, id, ownerId).changes) {
+        this.db.exec('ROLLBACK');
+        return false;
+      }
+      this.db.prepare('DELETE FROM group_members WHERE group_id = ?').run(id);
+      const insert = this.db.prepare('INSERT INTO group_members VALUES (?, ?)');
+      for (const member of memberIds) insert.run(id, member);
+      this.db.exec('COMMIT');
+      return true;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  removeGroup(ownerId: number, groupId: number) {
+    this.db.prepare('DELETE FROM groups WHERE id = ? AND owner_id = ?').run(groupId, ownerId);
   }
 
   areFriends(a: number, b: number) {
@@ -170,6 +205,11 @@ export class Accounts {
     this.db
       .prepare('DELETE FROM friendships WHERE (requester = ? AND addressee = ?) OR (requester = ? AND addressee = ?)')
       .run(a, b, b, a);
+    const leave = this.db.prepare(
+      'DELETE FROM group_members WHERE user_id = ? AND group_id IN (SELECT id FROM groups WHERE owner_id = ?)',
+    );
+    leave.run(a, b);
+    leave.run(b, a);
   }
 
   bills(userId: number): BillSummary[] {

@@ -3,6 +3,8 @@ export type Person = {
   name: string;
   /** Cuenta de usuario vinculada; null si entró solo con el enlace. */
   userId: number | null;
+  /** Céntimos que ya ha devuelto a quien pagó; null si no ha pagado nada. */
+  paid: number | null;
 };
 
 export type Item = {
@@ -28,3 +30,6 @@ export type Bill = {
 };
 
 export type NewItem = { name: string; qty: number; cents: number };
+
+/** Solo lo que ha cambiado, para no pisar lo que edite otra persona a la vez. */
+export type BillEdit = { title?: string; add: NewItem[]; update: (NewItem & { id: number })[]; remove: number[] };

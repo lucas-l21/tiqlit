@@ -114,6 +114,27 @@ export function accountRoutes(accounts: Accounts, clientIp: (c: Context) => stri
     return c.json(accounts.friends(me.id));
   });
 
+  const saveGroup = async (c: Context, groupId?: number) => {
+    const me = signedIn(c);
+    const data = await body(c);
+    const { friends, groups } = accounts.friends(me.id);
+    const memberIds = Array.isArray(data.memberIds) ? [...new Set(data.memberIds)] : [];
+    if (!memberIds.length) fail(400, 'Elige al menos a un amigo.');
+    if (!memberIds.every((id) => friends.some((f) => f.id === id))) fail(403, 'En un grupo solo puede haber amigos tuyos.');
+    if (groupId === undefined && groups.length >= 30) fail(400, 'Como mucho 30 grupos.');
+    if (!accounts.saveGroup(me.id, text(data.name, 30, 'el nombre del grupo'), memberIds as number[], groupId)) {
+      fail(404, 'Ese grupo ya no existe.');
+    }
+    return c.json(accounts.friends(me.id));
+  };
+  app.post('/groups', (c) => saveGroup(c));
+  app.put('/groups/:id', (c) => saveGroup(c, Number(c.req.param('id'))));
+  app.delete('/groups/:id', (c) => {
+    const me = signedIn(c);
+    accounts.removeGroup(me.id, Number(c.req.param('id')));
+    return c.json(accounts.friends(me.id));
+  });
+
   app.post('/me/friend-code', (c) => {
     accounts.renewFriendCode(signedIn(c).id);
     return c.json(currentUser(c, accounts));
